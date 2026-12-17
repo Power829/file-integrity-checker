@@ -1,5 +1,6 @@
 """Tests for hasher.py. Run with: python -m unittest -v"""
-
+import contextlib
+import io
 import hashlib
 import tempfile
 import unittest
@@ -107,6 +108,17 @@ class TestHasher(unittest.TestCase):
             self.skipTest("symlinks not supported here")
         hashes, _ = hasher.hash_folder(self.dir)
         self.assertEqual(list(hashes), ["real.txt"])
+
+    def test_single_file_option(self):
+        f = self.write("abc.txt", b"abc")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = hasher.main(["--file", str(f)])
+        self.assertEqual(code, 0)
+        self.assertIn(hashlib.sha256(b"abc").hexdigest(), out.getvalue())
+
+    def test_single_file_missing_returns_error(self):
+        self.assertEqual(hasher.main(["--file", str(self.dir / "nope.txt")]), 1)
 
 
 if __name__ == "__main__":
