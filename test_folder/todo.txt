@@ -1,0 +1,3 @@
+[ ] Read about SHA-256
+[x] Create sample files
+[ ] Run the demo

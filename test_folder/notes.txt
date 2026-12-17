@@ -1,0 +1,2 @@
+Integrity means checking that saved data has not changed.
+This folder contains harmless sample text for local practice.

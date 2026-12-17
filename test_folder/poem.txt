@@ -1,0 +1,2 @@
+Small bytes travel through the stream,
+A hash records their changing gleam.

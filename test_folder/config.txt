@@ -1,0 +1,3 @@
+theme=light
+refresh_seconds=30
+owner=demo-user
