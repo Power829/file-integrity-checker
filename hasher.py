@@ -175,6 +175,7 @@ def main(argv=None):
     mode.add_argument("--save", action="store_true", help="save a baseline to hashes.json")
     mode.add_argument("--compare", action="store_true", help="compare against the baseline")
     mode.add_argument("--demo", action="store_true", help="show the avalanche effect")
+    mode.add_argument("--file", metavar="PATH", help="hash a single file")
     args = parser.parse_args(argv)
 
     algorithm = args.algorithm or "sha256"
@@ -185,6 +186,14 @@ def main(argv=None):
     if args.demo:
         run_demo(algorithm)
         return 0
+    
+    if args.file:
+        digest = hash_file(args.file, algorithm)
+        if digest is None:
+            return 1
+        print(f"{digest}  {args.file}")
+        return 0
+    
 
     if args.compare:
         baseline = load_baseline()
