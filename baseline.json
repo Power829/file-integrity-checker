@@ -1,0 +1,11 @@
+{
+  "algorithm": "sha256",
+  "hashes": {
+    "config.txt": "3097326f031a03cf4ec8537cd95bfede68b8ed1adcae347311364ed31b793130",
+    "log_sample.txt": "7df69d156f3aa6f4cdbae0f417f166bdcb39e9fe80cbd80f37dc0f1fadf7abf5",
+    "notes.txt": "fed2d75f31ad0ed2b50b2f9ce0a07e400b9e54ae0776753a36c3a995dc8ce24e",
+    "poem.txt": "13f8fc163ceb19a98dbf111d6a69a197be02a94d25129749df390ed9026345c2",
+    "readme_sample.txt": "b78ab7e8d4d3cbd839f21a19142d0237ca9adf51642213cf7e310be4df23fd9a",
+    "todo.txt": "cb1059f3f9c3e72191d9bef95114a89adb2bdd0aa5718876630af52e857bbe57"
+  }
+}

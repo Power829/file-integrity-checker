@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 TEST_FOLDER = HERE / "test_folder"
-BASELINE = HERE / "hashes.json"
+BASELINE = HERE / "baseline.json"
 CHUNK_SIZE = 65536  # 64 KB at a time, so big files never fill up memory
 
 
@@ -40,15 +40,20 @@ def hash_file(path, algorithm="sha256"):
 
 
 def hash_folder(folder, algorithm="sha256"):
-    """Hash every regular file in a folder (no subfolders, no symlinks).
+    """Hash every regular file in a folder and its subfolders.
 
-    Returns (hashes, unreadable): a {filename: hash} dict and a list of
-    the names that could not be read. Returns (None, None) if the folder
-    itself is missing or unreadable.
+    Paths are relative to ``folder`` and use forward slashes, so the snapshot
+    stays portable if the folder moves. Symlinks are skipped to avoid reading
+    files outside the folder. Returns (hashes, unreadable), or (None, None) if
+    the folder itself cannot be opened.
     """
     folder = Path(folder)
+    if not folder.is_dir():
+        print(f"[!] Cannot open folder: {folder}", file=sys.stderr)
+        print("    Run 'python make_samples.py' to create it.", file=sys.stderr)
+        return None, None
     try:
-        entries = sorted(folder.iterdir())
+        entries = sorted(folder.rglob("*"))
     except OSError:
         print(f"[!] Cannot open folder: {folder}", file=sys.stderr)
         print("    Run 'python make_samples.py' to create it.", file=sys.stderr)
@@ -59,11 +64,12 @@ def hash_folder(folder, algorithm="sha256"):
     for entry in entries:
         if entry.is_symlink() or not entry.is_file():
             continue  # a symlink could point outside our folder, so skip it
+        name = entry.relative_to(folder).as_posix()
         digest = hash_file(entry, algorithm)
         if digest is None:
-            unreadable.append(entry.name)
+            unreadable.append(name)
         else:
-            hashes[entry.name] = digest
+            hashes[name] = digest
     return hashes, unreadable
 
 
@@ -86,7 +92,7 @@ def load_baseline(path=BASELINE):
             data = json.load(f)
         return data["algorithm"], data["hashes"]
     except FileNotFoundError:
-        print("[!] No baseline yet. Run: python hasher.py --save", file=sys.stderr)
+        print("[!] No baseline yet. Run: python hasher.py baseline", file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError) as err:
         print(f"[!] Baseline file is unreadable or damaged: {err}", file=sys.stderr)
     return None
@@ -95,18 +101,20 @@ def load_baseline(path=BASELINE):
 def compare(old, new, unreadable=()):
     """Compare a saved baseline with the current hashes.
 
-    Returns a list of (status, filename, old_hash, new_hash).
+    Returns a list of (status, relative_path, old_hash, new_hash). Status is
+    ADDED, MODIFIED, DELETED, UNCHANGED, or UNREADABLE.
     """
     results = []
-    for name in sorted(set(old) | set(new) | set(unreadable)):
+    unreadable = set(unreadable)
+    for name in sorted(set(old) | set(new) | unreadable):
         old_hash = old.get(name, "-")
         new_hash = new.get(name, "-")
         if name in unreadable:
             status = "UNREADABLE"
         elif name not in old:
-            status = "NEW"
+            status = "ADDED"
         elif name not in new:
-            status = "MISSING"
+            status = "DELETED"
         elif old[name] == new[name]:
             status = "UNCHANGED"
         else:
@@ -153,30 +161,62 @@ def print_hashes(hashes, algorithm):
 
 
 def print_comparison(results):
-    if not results:
-        print("Nothing to compare.")
+    sections = (
+        ("ADDED", "Added"),
+        ("MODIFIED", "Modified"),
+        ("DELETED", "Deleted"),
+        ("UNREADABLE", "Unreadable"),
+    )
+    by_status = {status: [] for status, _ in sections}
+    for result in results:
+        by_status.setdefault(result[0], []).append(result)
+
+    if not any(by_status[status] for status, _ in sections):
+        print("No changes detected.")
         return
-    width = max(len(r[1]) for r in results)
-    for status, name, old_hash, new_hash in results:
-        print(f"{status:<10}  {name.ljust(width)}")
-        if status == "MODIFIED":
-            print(f"            old: {old_hash}")
-            print(f"            new: {new_hash}")
+
+    for status, title in sections:
+        print(f"{title}:")
+        if not by_status[status]:
+            print("  None")
+            continue
+        for _, name, old_hash, new_hash in by_status[status]:
+            print(f"  {name}")
+            if status == "MODIFIED":
+                print(f"    old: {old_hash}")
+                print(f"    new: {new_hash}")
+            elif status == "ADDED":
+                print(f"    hash: {new_hash}")
+            elif status == "DELETED":
+                print(f"    old hash: {old_hash}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Hash the files in test_folder and detect changes.",
-        epilog="examples: python hasher.py | --save | --compare | --demo | --algorithm sha1",
+        epilog=("examples: python hasher.py | python hasher.py baseline | "
+                "python hasher.py check | --demo | --algorithm sha1"),
     )
+    parser.add_argument("command", nargs="?", choices=["baseline", "check"],
+                        help="save a baseline or check the folder against it")
     parser.add_argument("--algorithm", choices=["sha256", "sha1"],
                         help="hash algorithm (default: sha256)")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--save", action="store_true", help="save a baseline to hashes.json")
-    mode.add_argument("--compare", action="store_true", help="compare against the baseline")
+    mode.add_argument("--save", action="store_true", help="alias for the baseline command")
+    mode.add_argument("--compare", action="store_true", help="alias for the check command")
     mode.add_argument("--demo", action="store_true", help="show the avalanche effect")
     mode.add_argument("--file", metavar="PATH", help="hash a single file")
     args = parser.parse_args(argv)
+
+    if args.command and (args.save or args.compare or args.demo or args.file):
+        parser.error("choose either a command or an option mode, not both")
+
+    command = args.command
+    if command is None:
+        if args.save:
+            command = "baseline"
+        elif args.compare:
+            command = "check"
 
     algorithm = args.algorithm or "sha256"
     if algorithm == "sha1":
@@ -195,8 +235,8 @@ def main(argv=None):
         return 0
     
 
-    if args.compare:
-        baseline = load_baseline()
+    if command == "check":
+        baseline = load_baseline(BASELINE)
         if baseline is None:
             return 1
         saved_algorithm, old_hashes = baseline
@@ -214,10 +254,10 @@ def main(argv=None):
     if hashes is None:
         return 1
     print_hashes(hashes, algorithm)
-    if args.save:
-        if not save_baseline(hashes, algorithm):
+    if command == "baseline":
+        if not save_baseline(hashes, algorithm, BASELINE):
             return 1
-        print("\nBaseline saved to hashes.json")
+        print(f"\nBaseline saved to {BASELINE.name}")
     return 0
 
 
