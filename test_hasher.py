@@ -2,6 +2,7 @@
 import contextlib
 import io
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,7 +79,7 @@ class TestHasher(unittest.TestCase):
         hashes, _ = hasher.hash_folder(self.dir)
         # keep the baseline OUT of the scanned folder, in its own temp dir
         other = tempfile.TemporaryDirectory()
-        baseline_file = Path(other.name) / "hashes.json"
+        baseline_file = Path(other.name) / "baseline.json"
         self.assertTrue(hasher.save_baseline(hashes, "sha256", baseline_file))
         algorithm, old = hasher.load_baseline(baseline_file)
         self.assertEqual(algorithm, "sha256")
@@ -89,11 +90,11 @@ class TestHasher(unittest.TestCase):
         new, unreadable = hasher.hash_folder(self.dir)
         statuses = {name: s for s, name, _, _ in hasher.compare(old, new, unreadable)}
         self.assertEqual(statuses, {"same.txt": "UNCHANGED", "edit.txt": "MODIFIED",
-                                    "gone.txt": "MISSING", "fresh.txt": "NEW"})
+                                    "gone.txt": "DELETED", "fresh.txt": "ADDED"})
         other.cleanup()
 
     def test_damaged_baseline_does_not_crash(self):
-        bad = self.write("hashes.json", b"{ not json")
+        bad = self.write("baseline.json", b"{ not json")
         self.assertIsNone(hasher.load_baseline(bad))
 
     def test_bits_different(self):
@@ -119,6 +120,96 @@ class TestHasher(unittest.TestCase):
 
     def test_single_file_missing_returns_error(self):
         self.assertEqual(hasher.main(["--file", str(self.dir / "nope.txt")]), 1)
+
+
+def test_recursive_folder_hashes_use_relative_paths(tmp_path):
+    (tmp_path / "top.txt").write_text("top", encoding="utf-8")
+    nested = tmp_path / "docs" / "drafts"
+    nested.mkdir(parents=True)
+    (nested / "note.txt").write_text("nested", encoding="utf-8")
+
+    hashes, unreadable = hasher.hash_folder(tmp_path)
+
+    assert set(hashes) == {"top.txt", "docs/drafts/note.txt"}
+    assert unreadable == []
+
+
+def test_baseline_file_keeps_relative_paths(tmp_path):
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "item.txt").write_text("content", encoding="utf-8")
+    hashes, _ = hasher.hash_folder(folder)
+    baseline_path = tmp_path / "baseline.json"
+
+    assert hasher.save_baseline(hashes, "sha256", baseline_path)
+    saved = json.loads(baseline_path.read_text(encoding="utf-8"))
+    assert set(saved["hashes"]) == {"item.txt"}
+    assert hasher.load_baseline(baseline_path) == ("sha256", hashes)
+
+
+def test_compare_finds_added_modified_and_deleted_files():
+    old = {"same.txt": "same", "edit.txt": "before", "gone.txt": "old"}
+    new = {"same.txt": "same", "edit.txt": "after", "new.txt": "new"}
+
+    results = hasher.compare(old, new)
+
+    assert {name: status for status, name, _, _ in results} == {
+        "same.txt": "UNCHANGED",
+        "edit.txt": "MODIFIED",
+        "gone.txt": "DELETED",
+        "new.txt": "ADDED",
+    }
+
+
+def test_change_report_has_separate_sections(capsys):
+    results = [
+        ("ADDED", "new.txt", "-", "new-hash"),
+        ("MODIFIED", "edit.txt", "old-hash", "new-hash"),
+        ("DELETED", "gone.txt", "old-hash", "-"),
+    ]
+
+    hasher.print_comparison(results)
+    output = capsys.readouterr().out
+
+    assert "Added:" in output
+    assert "Modified:" in output
+    assert "Deleted:" in output
+    assert output.index("Added:") < output.index("Modified:") < output.index("Deleted:")
+
+
+def test_baseline_then_unchanged_check(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "test_folder"
+    folder.mkdir()
+    (folder / "sample.txt").write_text("stable", encoding="utf-8")
+    baseline_path = tmp_path / "baseline.json"
+    monkeypatch.setattr(hasher, "TEST_FOLDER", folder)
+    monkeypatch.setattr(hasher, "BASELINE", baseline_path)
+
+    assert hasher.main(["baseline"]) == 0
+    assert baseline_path.exists()
+    assert hasher.main(["check"]) == 0
+    assert "No changes detected." in capsys.readouterr().out
+
+
+def test_check_reports_added_edited_and_deleted_files(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "test_folder"
+    folder.mkdir()
+    (folder / "edit.txt").write_text("before", encoding="utf-8")
+    (folder / "gone.txt").write_text("remove", encoding="utf-8")
+    baseline_path = tmp_path / "baseline.json"
+    monkeypatch.setattr(hasher, "TEST_FOLDER", folder)
+    monkeypatch.setattr(hasher, "BASELINE", baseline_path)
+
+    assert hasher.main(["baseline"]) == 0
+    (folder / "edit.txt").write_text("after", encoding="utf-8")
+    (folder / "gone.txt").unlink()
+    (folder / "new.txt").write_text("added", encoding="utf-8")
+
+    assert hasher.main(["check"]) == 0
+    output = capsys.readouterr().out
+    assert "Added:" in output and "new.txt" in output
+    assert "Modified:" in output and "edit.txt" in output
+    assert "Deleted:" in output and "gone.txt" in output
 
 
 if __name__ == "__main__":
